@@ -29,9 +29,32 @@ export async function onRequestPost({ request, env }) {
   if (!id) return Response.json({ error: 'Missing id' }, { status: 400 });
   if (!STATUSES.includes(status)) return Response.json({ error: 'Invalid status' }, { status: 400 });
 
-  const result = await env.DB.prepare("UPDATE orders SET status = ? WHERE id = ?").bind(status, id).run();
-  if (!result.meta || result.meta.changes === 0) {
-    return Response.json({ error: 'Order not found' }, { status: 404 });
+  const order = await env.DB.prepare("SELECT id, status FROM orders WHERE id = ?").bind(id).first();
+  if (!order) return Response.json({ error: 'Order not found' }, { status: 404 });
+  if (order.status === status) return Response.json({ ok: true, id, status });
+  if (order.status === 'cancelled') {
+    return Response.json({ error: 'A cancelled order cannot be changed' }, { status: 409 });
   }
+
+  if (status === 'cancelled') {
+    const { results: items } = await env.DB.prepare(
+      "SELECT product_id, qty FROM order_items WHERE order_id = ?"
+    ).bind(id).all();
+
+    const stmts = [
+      env.DB.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = ?").bind(id, order.status)
+    ];
+    for (const it of items) {
+      if (it.product_id) {
+        stmts.push(env.DB.prepare(
+          "UPDATE products SET stock = stock + ? WHERE id = ?"
+        ).bind(it.qty, it.product_id));
+      }
+    }
+    await env.DB.batch(stmts);
+    return Response.json({ ok: true, id, status: 'cancelled', stock_restored: true });
+  }
+
+  await env.DB.prepare("UPDATE orders SET status = ? WHERE id = ?").bind(status, id).run();
   return Response.json({ ok: true, id, status });
 }
