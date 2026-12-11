@@ -11,7 +11,9 @@ export async function onRequestGet({ request, env }) {
             SUM(oi.price_afn * oi.qty) - SUM(oi.commission_afn) AS payable_to_seller_afn,
             COUNT(DISTINCT oi.order_id) AS orders
      FROM order_items oi
+     JOIN orders o ON o.id = oi.order_id
      LEFT JOIN sellers s ON s.id = oi.seller_id
+     WHERE o.status = 'delivered'
      GROUP BY oi.seller_id
      ORDER BY sales_afn DESC`
   ).all();
